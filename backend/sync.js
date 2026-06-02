@@ -12,7 +12,7 @@ const XLSX_PATH = path.join(__dirname, 'valuenable.xlsx');
 const SCHEMAS = {
   members: ['id', 'name', 'role', 'avc', 'email', 'access', 'createdon', 'updatedat'],
   products: ['id', 'name', 'desc', 'icon', 'st', 'createdOn', 'updatedAt'],
-  tasks: ['id', 'title', 'type', 'pid', 'mid', 'prio', 'st', 'due', 'desc', 'createdon', 'updatedat'],
+  tasks: ['id', 'title', 'type', 'pid', 'mid', 'prio', 'st', 'due', 'desc', 'comments', 'completedAt', 'completedBy', 'createdon', 'updatedat'],
   calls: ['id', 'client', 'purpose', 'type', 'date', 'time', 'dur', 'mid'],
   leaves: ['id', 'mid', 'type', 'from', 'to', 'days', 'st', 'createdon', 'updatedat'],
 };
@@ -28,7 +28,11 @@ async function syncExcel() {
         const row = {};
         for (const key of SCHEMAS[name]) {
           const val = doc[key];
-          row[key] = val instanceof Date ? val.toISOString().slice(0, 10) : (val ?? '');
+          if (key === 'comments' && Array.isArray(val)) {
+            row[key] = val.map(c => c.text || '').join('; ');
+          } else {
+            row[key] = val instanceof Date ? val.toISOString().slice(0, 10) : (val ?? '');
+          }
         }
         return row;
       });

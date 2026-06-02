@@ -16,8 +16,10 @@ const COLLECTION_RULES = [
 ];
 
 function detectCollection(rows) {
-  if (!rows.length) return null;
-  const headers = Object.keys(rows[0]).map(k => k.toLowerCase());
+  if (!rows || !rows.length) return null;
+  const headers = typeof rows[0] === 'string'
+    ? rows.map(h => String(h).toLowerCase())
+    : Object.keys(rows[0]).map(k => k.toLowerCase());
   for (const rule of COLLECTION_RULES) {
     if (rule.keys.some(k => headers.includes(k))) return rule.name;
   }
@@ -32,7 +34,7 @@ function linkCls({ isActive }) {
 }
 
 function subLinkCls({ isActive }) {
-  return `flex items-center justify-between px-6 py-2 text-lg font-bold transition-all duration-200 w-full text-left cursor-pointer ${isActive ? 'bg-[#1e293b] text-white' : 'text-slate-600 hover:text-black hover:bg-slate-100/80'}`;
+  return `flex items-center justify-between px-6 py-2 text-base font-bold transition-all duration-200 w-full text-left cursor-pointer ${isActive ? 'bg-[#1e293b] text-white' : 'text-slate-600 hover:text-black hover:bg-slate-100/80'}`;
 }
 
 export default function Sidebar() {
@@ -49,16 +51,49 @@ export default function Sidebar() {
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
-      if (!rows.length) return Swal.fire({ icon: 'warning', title: 'Empty sheet', confirmButtonColor: '#2E5FA3' });
 
-      const collection = detectCollection(rows);
-      if (!collection) return Swal.fire({ icon: 'error', title: 'Could not detect table', text: 'Ensure headers match a known table (members, leaves, tasks, calls, products)', confirmButtonColor: '#C8202F' });
+      // First pass: validate every sheet
+      const valid = [];
+      const invalid = [];
+      for (const name of wb.SheetNames) {
+        const ws = wb.Sheets[name];
+        const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+        if (!rows.length) continue;
+        const collection = detectCollection(rows);
+        if (collection) {
+          valid.push({ name, collection, rows });
+        } else {
+          invalid.push(name);
+        }
+      }
 
-      const result = await post('/excel/upload', { collection, rows });
+      if (invalid.length) {
+        return Swal.fire({
+          icon: 'error',
+          title: 'Upload cancelled!',
+          text: `Unknown or invalid sheets found: ${invalid.join(', ')}. System only accepts members, products, tasks, calls, and leaves.`,
+          confirmButtonColor: '#C8202F'
+        });
+      }
+
+      if (!valid.length) {
+        return Swal.fire({ icon: 'warning', title: 'Empty workbook', text: 'No sheets with data found.', confirmButtonColor: '#2E5FA3' });
+      }
+
+      // Second pass: upload valid sheets sequentially
+      const imported = [];
+      for (const { name, collection, rows } of valid) {
+        await post('/excel/upload', { collection, rows });
+        imported.push(`${name} (${collection})`);
+      }
+
       await refreshAll();
-      Swal.fire({ icon: 'success', title: 'Uploaded!', html: `<b>${result.inserted}</b> new &middot; <b>${result.modified}</b> updated`, confirmButtonColor: '#1B2A4A' });
+      Swal.fire({
+        icon: 'success',
+        title: 'Upload complete!',
+        html: `Imported: ${imported.join(', ')}`,
+        confirmButtonColor: '#1B2A4A'
+      });
     } catch (err) {
       Swal.fire({ icon: 'error', title: 'Upload failed', text: err.response?.data?.error || err.message, confirmButtonColor: '#C8202F' });
     }
@@ -125,7 +160,7 @@ export default function Sidebar() {
                         <i className={`ti ${p.icon || 'ti-apps'} text-sm ${isActive ? 'text-white' : 'text-slate-500'}`} />
                         <span className="truncate">{p.name}</span>
                       </span>
-                      <span className={`text-lg font-bold px-1.5 py-0.5 rounded-full ml-1 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>{cnt}</span>
+                      <span className={`text-base font-bold px-1.5 py-0.5 rounded-full ml-1 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>{cnt}</span>
                     </>
                   )}
                 </NavLink>
@@ -134,7 +169,7 @@ export default function Sidebar() {
           })}
           {currentUserRole === 'Manager' && (
             <button
-              className="flex items-center gap-2 w-full px-6 py-2 text-lg font-bold text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors text-left cursor-pointer"
+              className="flex items-center gap-2 w-full px-6 py-2 text-base font-bold text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors text-left cursor-pointer"
               onClick={() => { navigate('/sas'); setTimeout(() => window.dispatchEvent(new CustomEvent('open-add-product')), 100); }}
             >
               <i className="ti ti-plus text-sm" />Add product

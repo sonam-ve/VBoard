@@ -40,11 +40,59 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   try {
-    const body = { ...req.body, updatedat: new Date() };
-    if (body.pid) body.pid = String(body.pid).trim();
-    if (body.mid) body.mid = String(body.mid).trim();
-    const doc = await Task.findOneAndUpdate(q(req.params.id), body, { new: true });
-    if (!doc) return res.status(404).json({ error: 'Not found' });
+    const { comment, _editComment, _deleteComment, ...fields } = req.body;
+
+    const current = await Task.findOne(q(req.params.id));
+    if (!current) return res.status(404).json({ error: 'Not found' });
+
+    const updateOps = { $set: { ...fields, updatedat: new Date() } };
+    const arrayFilters = [];
+    const pushes = [];
+
+    if (fields.st && fields.st !== current.st) {
+      const p = n => String(n).padStart(2, '0');
+      const d = new Date();
+      pushes.push({ text: `Status changed to ${fields.st}`, by: req.user.name, createdAt: d });
+      if (fields.st === 'Done') {
+        updateOps.$set.completedAt = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+        updateOps.$set.completedBy = req.user.name;
+      } else if (current.st === 'Done') {
+        updateOps.$set.completedAt = '';
+        updateOps.$set.completedBy = '';
+      }
+    } else if (fields.st === 'Done' && !current.completedAt) {
+      const d = new Date();
+      const p = n => String(n).padStart(2, '0');
+      updateOps.$set.completedAt = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      updateOps.$set.completedBy = req.user.name;
+    }
+
+    if (comment && typeof comment === 'string' && comment.trim()) {
+      pushes.push({ text: comment.trim(), by: req.user.name, createdAt: new Date() });
+    }
+
+    if (pushes.length) {
+      updateOps.$push = updateOps.$push
+        ? { comments: { $each: pushes } }
+        : { comments: { $each: pushes } };
+    }
+
+    if (_editComment && _editComment.id && _editComment.text) {
+      arrayFilters.push({ 'elem._id': _editComment.id });
+      updateOps.$set['comments.$[elem].text'] = _editComment.text;
+      updateOps.$set['comments.$[elem].createdAt'] = new Date();
+    }
+
+    if (_deleteComment) {
+      updateOps.$pull = { comments: { _id: _deleteComment } };
+    }
+
+    if (updateOps.$set.pid) updateOps.$set.pid = String(updateOps.$set.pid).trim();
+    if (updateOps.$set.mid) updateOps.$set.mid = String(updateOps.$set.mid).trim();
+
+    const opts = { new: true };
+    if (arrayFilters.length) opts.arrayFilters = arrayFilters;
+    const doc = await Task.findOneAndUpdate(q(req.params.id), updateOps, opts);
     syncExcel();
     res.json(doc);
   } catch (e) { res.status(400).json({ error: e.message }); }

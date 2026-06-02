@@ -7,7 +7,7 @@ import Avatar from '../components/Avatar';
 import ExcelIO from '../components/ExcelIO';
 import { TaskStatusSelect } from '../components/StatusSelect';
 import { post, put, del } from '../utils/api';
-import { matchMember, matchProduct, fmtDate, taskStatusBadge, prioColor } from '../utils/helpers';
+import { matchMember, matchProduct, fmtDate, taskStatusBadge, prioColor, getTodayStr } from '../utils/helpers';
 
 const BLANK = { title: '', type: 'Task', pid: '', mid: '', prio: 'Med', st: 'Todo', due: '', desc: '' };
 
@@ -19,6 +19,13 @@ export default function Tasks() {
   const [editId, setEditId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState({ type: '', pid: '', mid: '', prio: '', st: '', search: '' });
+  const [editTask, setEditTask] = useState(null);
+  const [editStatus, setEditStatus] = useState('Todo');
+  const [editComment, setEditComment] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [infoTask, setInfoTask] = useState(null);
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
 
   function openAdd(pid) {
     setForm({ ...BLANK, pid: pid || (products[0] ? String(products[0].id || products[0]._id) : ''), mid: members[0] ? String(members[0].id || members[0]._id) : '' });
@@ -59,6 +66,70 @@ export default function Tasks() {
       Swal.fire({ icon: 'success', title: 'Deleted', timer: 1200, showConfirmButton: false });
     } catch (e) {
       Swal.fire({ icon: 'error', title: 'Error', text: e.message, confirmButtonColor: '#C8202F' });
+    }
+  }
+
+  function openEdit(task) {
+    setEditTask(task);
+    setEditStatus(task.st);
+    setEditComment('');
+  }
+
+  async function saveEdit() {
+    setEditSaving(true);
+    try {
+      const payload = { st: editStatus };
+      if (editComment.trim()) payload.comment = editComment.trim();
+      if (editStatus === 'Done' && !editTask.completedAt) {
+        const d = new Date();
+        const p = n => String(n).padStart(2, '0');
+        payload.completedAt = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      }
+      await put(`/tasks/${editTask.id || editTask._id}`, payload);
+      setEditTask(null);
+      await refreshTasks();
+      Swal.fire({ icon: 'success', title: 'Task updated!', timer: 1500, showConfirmButton: false });
+    } catch (e) {
+      Swal.fire({ icon: 'error', title: 'Error', text: e.response?.data?.error || e.message, confirmButtonColor: '#C8202F' });
+    } finally { setEditSaving(false); }
+  }
+
+  function openInfo(task) {
+    setInfoTask(task);
+    setEditingCommentId(null);
+    setEditingCommentText('');
+  }
+
+  function startEditComment(c) {
+    setEditingCommentId(c._id);
+    setEditingCommentText(c.text);
+  }
+
+  function cancelEditComment() {
+    setEditingCommentId(null);
+    setEditingCommentText('');
+  }
+
+  async function saveEditComment(taskId) {
+    if (!editingCommentText.trim()) return;
+    try {
+      const updated = await put(`/tasks/${taskId}`, { _editComment: { id: editingCommentId, text: editingCommentText.trim() } });
+      setEditingCommentId(null);
+      setEditingCommentText('');
+      setInfoTask(updated);
+    } catch (e) {
+      Swal.fire({ icon: 'error', title: 'Error', text: e.response?.data?.error || e.message, confirmButtonColor: '#C8202F' });
+    }
+  }
+
+  async function deleteComment(taskId, commentId) {
+    const res = await Swal.fire({ title: 'Delete this comment?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#C8202F', confirmButtonText: 'Delete' });
+    if (!res.isConfirmed) return;
+    try {
+      const updated = await put(`/tasks/${taskId}`, { _deleteComment: commentId });
+      setInfoTask(updated);
+    } catch (e) {
+      Swal.fire({ icon: 'error', title: 'Error', text: e.response?.data?.error || e.message, confirmButtonColor: '#C8202F' });
     }
   }
 
@@ -130,7 +201,11 @@ export default function Tasks() {
                           <td className={`text-sm font-semibold ${t.st === 'Overdue' ? 'text-danger' : 'text-gray-600'}`}>{fmtDate(t.due)}</td>
                           <td><TaskStatusSelect value={t.st} onChange={st => changeStatus(t, st)} /></td>
                           <td>
-                            {currentUserRole === 'Manager' && <button className="btn btn-del btn-sm" onClick={() => remove(t)}><i className="ti ti-trash" /></button>}
+                            <div className="flex gap-1 items-center justify-end">
+                              <button className="btn btn-ghost btn-sm" onClick={() => openInfo(t)} title="Info"><i className="ti ti-eye" /></button>
+                              <button className="btn btn-ghost btn-sm" onClick={() => openEdit(t)} title="Edit"><i className="ti ti-pencil" /></button>
+                              {currentUserRole === 'Manager' && <button className="btn btn-del btn-sm" onClick={() => remove(t)} title="Delete"><i className="ti ti-trash" /></button>}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -197,6 +272,116 @@ export default function Tasks() {
           <div className="mb-1">
             <label className="form-label">Description (optional)</label>
             <textarea className="input" rows={2} value={form.desc} onChange={e => setForm(p => ({...p, desc: e.target.value}))} placeholder="Additional details…" />
+          </div>
+        </Modal>
+      )}
+
+      {editTask && (
+        <Modal title="Edit task" icon="ti-pencil" onClose={() => setEditTask(null)}
+          footer={
+            <>
+              <button className="btn btn-ghost" onClick={() => setEditTask(null)}>Cancel</button>
+              <button className="btn btn-navy" onClick={saveEdit} disabled={editSaving}>
+                <i className="ti ti-check" />{editSaving ? 'Saving\u2026' : 'Save'}
+              </button>
+            </>
+          }
+        >
+          <p className="text-sm text-gray-500 mb-3 font-semibold truncate max-w-full">{editTask.title}</p>
+          <div className="mb-3">
+            <label className="form-label">Status</label>
+            <TaskStatusSelect value={editStatus} onChange={setEditStatus} />
+          </div>
+          <div className="mb-1">
+            <label className="form-label">Add comment</label>
+            <textarea className="input" rows={3} value={editComment} onChange={e => setEditComment(e.target.value)} placeholder="Write a comment\u2026" />
+          </div>
+        </Modal>
+      )}
+
+      {infoTask && (
+        <Modal title="Task details" icon="ti-eye" onClose={() => setInfoTask(null)}
+          footer={
+            <button className="btn btn-navy" onClick={() => setInfoTask(null)}><i className="ti ti-check" />Close</button>
+          }
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="form-label">Task</label>
+              <p className="text-sm font-semibold text-navy">{infoTask.title}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="form-label">Type</label>
+                <p>{infoTask.type === 'Bug' ? <span className="badge badge-red"><i className="ti ti-bug text-[10px]" />Bug</span> : <span className="badge badge-blue"><i className="ti ti-checkbox text-[10px]" />Task</span>}</p>
+              </div>
+              <div>
+                <label className="form-label">Product</label>
+                <p className="text-sm text-gray-600">{matchProduct(products, infoTask.pid)?.name || '\u2014'}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="form-label">Assignee</label>
+                <p className="text-sm text-gray-600">{matchMember(members, infoTask.mid)?.name || '\u2014'}</p>
+              </div>
+              <div>
+                <label className="form-label">Priority</label>
+                <p className="text-sm font-black" style={{ color: prioColor(infoTask.prio) }}>{infoTask.prio}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="form-label">Due date</label>
+                <p className="text-sm text-gray-600">{fmtDate(infoTask.due)}</p>
+              </div>
+              <div>
+                <label className="form-label">Status</label>
+                <p><span className={`badge ${taskStatusBadge(infoTask.st)}`}>{infoTask.st}</span></p>
+              </div>
+            </div>
+            {infoTask.completedAt && (
+              <div className="bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+                <p className="text-sm font-semibold text-green-800"><i className="ti ti-circle-check mr-1" />Completed on: {infoTask.completedAt}{infoTask.completedBy ? <span> by {infoTask.completedBy}</span> : ''}</p>
+              </div>
+            )}
+            {infoTask.desc && (
+              <div>
+                <label className="form-label">Description</label>
+                <p className="text-sm text-gray-700 whitespace-pre-wrap">{infoTask.desc}</p>
+              </div>
+            )}
+            {infoTask.comments && infoTask.comments.length > 0 && (
+              <div>
+                <label className="form-label">Comments ({infoTask.comments.length})</label>
+                <div className="space-y-2 max-h-36 overflow-y-auto">
+                  {infoTask.comments.map((c, i) => (
+                    <div key={c._id || i} className="bg-gray-50 rounded-lg px-3 py-2 text-sm group">
+                      {editingCommentId === c._id ? (
+                        <div className="space-y-1.5">
+                          <textarea className="input text-sm" rows={2} value={editingCommentText} onChange={e => setEditingCommentText(e.target.value)} />
+                          <div className="flex gap-1.5">
+                            <button className="btn btn-navy btn-xs" onClick={() => saveEditComment(infoTask.id || infoTask._id)}><i className="ti ti-check" />Save</button>
+                            <button className="btn btn-ghost btn-xs" onClick={cancelEditComment}>Cancel</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-gray-700 flex-1">{c.text}</p>
+                            <div className="flex gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button className="text-gray-400 hover:text-navy text-xs" onClick={() => startEditComment(c)} title="Edit comment"><i className="ti ti-pencil" /></button>
+                              <button className="text-gray-400 hover:text-danger text-xs" onClick={() => deleteComment(infoTask.id || infoTask._id, c._id)} title="Delete comment"><i className="ti ti-trash" /></button>
+                            </div>
+                          </div>
+                          <p className="text-[10px] text-gray-400 mt-0.5">{c.by && <><span className="font-medium text-gray-500">{c.by}</span> · </>}{fmtDate(c.createdAt)}</p>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </Modal>
       )}

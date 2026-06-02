@@ -10,6 +10,9 @@ const TaskSchema = new mongoose.Schema({
   st: { type: String, default: 'Todo' },
   due: { type: Date },
   desc: { type: String, default: '' },
+  comments: [{ text: String, by: String, createdAt: { type: Date, default: Date.now } }],
+  completedAt: { type: String, default: '' },
+  completedBy: { type: String, default: '' },
   createdon: { type: Date, default: Date.now },
   updatedat: { type: Date, default: Date.now }
 }, { timestamps: false });
